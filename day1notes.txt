@@ -1,0 +1,280 @@
+Message Oriented Middleware provides infrastructure for messaging.
+
+Messaging is meant for asynchronous communication.
+
+
+Sender----------->MOM----------->Receiver
+
+MOM is also called Messaging Server.
+
+Kafka is a message oriented middleware which supports distributed messaging.
+
+Sender------------>Topic--------->Receiver
+
+
+
+
+Topic is called a messaging destination.
+
+		|-----receiver-1
+Sender---Topic--|-----receiver-2
+		|-----receiver-3
+
+
+receiver is also called a subscriber or consumer.
+
+A topic is divided into multiple partitions.
+
+Each partition can hold a group of related messages.
+
+In a kafka cluster, there can be multiple nodes.
+Each node is a kafka server.
+Each node can contain 1 or more partitions of the topic.
+Each partition can be replicated across multiple nodes to support fault tolerance.
+The number of copies of the partition is decided based on the replication factor of the topic.
+
+
+Assume that there are 5 nodes in the cluster namely node-1,node-2,node-3,node-4 and node-5.
+Assume that there is a topic created in the cluster with 4 partitions namely 0,1,2 and 3.
+Also assume that the replication factor of the topic is 3.
+
+
+A sample distribution of these partitions:
+
+
+node-1----------0,1,2
+node-2----------3,0
+node-3----------1,2,3
+node-4----------0,1
+node-5----------2,3
+
+
+kafka guarantees  that the same  parition will not be replicated in the same node again.
+
+
+A  single  topic  spreads across multiple nodes in the cluster.
+
+A message is kept in the topic for 1 week(default retention time).
+We can customize this based on the need.
+Very commonly , in banking the retention time is configured to 1 year.
+
+Kafka is written in Java(80%) and Scala(20%).
+
+Kafka Setup & verification:
+
+1. Download java 21 from https://www.oracle.com/java/technologies/javase/javase21-archive-downloads.html#license-lightbox and install it.
+
+2. set the JAVA_HOME environment variable.
+
+3. Download kafka 3.4.1 from https://archive.apache.org/dist/kafka/3.4.1/kafka_2.12-3.4.1.tgz and extract it to 
+home/student.
+
+4 sub directories under Kafka.
+
+bin-----------contains the binary scripts for unix flavours.
+bin\windows---contains the binary scripts for windows.
+
+libs----------kafka libraries in the form of jar files
+
+	jar-----java archive file
+config--------configuration files in the format of .properties.
+site-docs-----documentation
+
+4. set the KAFKA_HOME environment variable.
+
+5. Add %JAVA_HOME%\bin and %KAFKA_HOME%\bin\windows to the path.
+
+6. Start the zookeeper.
+
+Zookeeper is a service used by kafka to store its meta data like how many partitions in the topic, the consumer
+group details, offset information and etc.
+
+Navigate to /home/student/kafka_2.12-3.4.1
+
+
+open a new command window and run the following command.
+
+bin/zookeeper-server-start.sh config/zookeeper.properties
+
+zookeeper by default, runs at port 2181.
+
+7. Start the kafka server.
+open a new command window and run the following command.
+bin/kafka-server-start.sh config/server.properties
+
+kafka server by default, runs at port 9092
+
+8. create a kafka topic.
+open a new command window and run the following command.
+
+bin/kafka-topics.sh --create --topic first-topic --partitions 4 --replication-factor 1 --bootstrap-server localhost:9092
+
+9. start a kafka console producer to send a message to the topic from the same command window used in 
+step 8.
+
+kafka-console-producer --topic first-topic --bootstrap-server localhost:9092
+
+10. start a kafka console consumer 
+
+start a kafka console consumer to consume messages from the topic.
+
+open a new command window and run the following command.
+
+kafka-console-consumer --topic first-topic --bootstrap-server localhost:9092
+
+
+Zookeeper is a service used by kafka to maintain its meta data.
+
+kafka server runs at port 9092.
+
+In the kafka topic, messages are stored in the form of byte array(byte[]).
+	
+	object-->byte[]---->object
+sender--------->kafka topic----------->receiver
+	Serializer	   Deserializer
+
+
+A kafka message contains 2 parts.
+
+1.  key (optional)---------all the messages with same key go the same partition.
+2. value(payload)
+
+
+Offset is a unique sequential id assigned to each message in a partition.
+Messages in the offset are immutable.
+Offset once it is used for  storing  a message, can't be used for storing any other message.
+The offsets are ignored once the retention time is over.
+For example, assume that messages are available from offset 0 to offset 100. Assume that messages from offset 0 to 20 have reached the retention time of 1 week.
+Now if you consume the messages from beginning, it will start consume only from offset 21.
+
+In kafka, messages are also called logs or events.
+
+Default partitioning used by kafka:
+
+the partition to which message goes= hash code of the key % number of partitions
+
+interface Partitioner{
+	configure()//initialization logic---invoked only once---resource opening code like opening db/file
+	partition()//paritioning logic-----invoked for each message
+	close()//cleanup  log------invoked only once------------resource closing ccode closing db/file
+}
+
+By implementing the Partitioner interface, we can create a Custom Partitioner.
+
+key		partition
+first-key	 0
+second-key	 1
+third-key	 2
+any-other-key	 3
+
+Consumer Group:
+
+Collection of consumers that work together to read the messages parallelly from the topic.
+
+A message consumed  by one member of the group can't be  consumed by another member of the same group.
+
+The partitions are equally allocated among the consumers of the group.
+
+When there are 4 partitions and 2 consumers of a group consume, 2 partitions will be allocated to each consumer.
+
+A single partition can not be shared by multiple consumers.
+
+When there are 4 partitions and 3 consumers of a group consume, 1 partition each will be allocated to two consumers and 2 partitions will be allocated to the 3rd consumer.
+
+
+
+When there are 4 partitions and 4 consumers of a group consume, 1 partition will be allocated to each consumer.
+
+
+
+When there are 4 partitions and 5 consumers of a group consume, 1 partition each will be allocated to 4 consumers and  fifth consumer will be idle.
+
+
+Rebalancing:
+
+It is the process of redistributing topic paritions among consumers in a consumer group.
+This happens either when a new consumer joins a group or an existing consumer leaves the group.
+
+
+If you want two consumers to consume all the messages published, they should be  configured to be  part of 
+different groups.
+
+We maintain 10% more number consumers in a consumer group than the number of partitions to support fault tolerance.
+
+
+	object-->byte[]---->object
+sender--------->kafka topic----------->receiver
+	Serializer	   Deserializer
+
+class Employee{
+	private int id;
+	private String name;
+	private String designation;
+	.....
+}
+
+interface Serializer<T>{
+	 byte[] serialize(T obj);
+}
+
+interface Deserializer<T>{
+	obj deserialize(byte[] array);
+}
+
+
+user defined serializer:
+
+java------json------byte[]
+    jackson
+
+
+jackson is a popular java based json parser.
+	
+
+kafka-console-consumer by default uses StringDeserializer.
+
+
+  
+current-offset:
+
+The next offset to be consumed by a consumer group in a partition.
+
+log-end-offset:
+
+The next offset to which a message should be  published in a partition.
+
+The log-end-offset will be common for all consumer groups because it denotes the next offset to where the message is published. Since, it is nothing to   do with consumers.
+
+Current offset will be  different for different consumer groups based on the consumption.
+
+A consumer group is registered with kafka, when a consumer of the group receives the first message from a kafka topic.
+
+output of kafka-consumer-groups --describe:
+
+
+GROUP           TOPIC           PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG            
+group-1         first-topic     0          140             140             0       
+
+
+
+Meaning:
+
+In the first-topic at partition 0, messages are published till offset 139.
+The next offset to where the message will be published is 140.
+This is called log-end-offset.
+
+Among these messages, group-1 has consumed till offset 139. The next message it
+should is offset 140 in partition 0.
+
+Lag is the difference between log-end-offset and current-offset. ie it is equivalent to 
+number of messages to be consumed from a partition.
+
+
+By default, when  a group receives the first message from a topic, it is registered with the topic.
+When it is registered for the first time, the log-end-offset and current-offset will have the same values.
+
+
+
+If you want the newly registered group to consume all the older unconsumed messages, the auto.offset.reset property should be set to earliest.
+
+
