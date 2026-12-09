@@ -1,0 +1,571 @@
+https://github.com/psnirmala/boakafka7thdec2026.git
+
+designation.properties
+
+Developer=0
+Accountant=1
+Architect=2
+
+EmployeePartitioner.java
+
+package com.boa.training.partitioner;
+
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.util.Map;
+import java.util.Properties;
+
+import org.apache.kafka.clients.producer.Partitioner;
+import org.apache.kafka.common.Cluster;
+
+import com.boa.training.domain.Employee;
+
+public class EmployeePartitioner implements Partitioner{
+        Properties props=new Properties();
+        @Override
+        public void configure(Map<String, ?> configs) {
+                // TODO Auto-generated method stub
+                try {
+                        FileInputStream fin=new FileInputStream("designation.properties");
+                        props.load(fin);
+                        fin.close();
+                } catch (IOException e) {
+                        // TODO Auto-generated catch block
+                        e.printStackTrace();
+                }
+                
+        }
+
+        @Override
+        public int partition(String topic, Object key, byte[] keyBytes, Object value, byte[] valueBytes, Cluster cluster) {
+                // TODO Auto-generated method stub
+                int partition=3;
+                Employee emp=(Employee)value;
+                String designation=emp.getDesignation();
+                if(props.containsKey(designation)) {
+                        partition=Integer.parseInt(props.getProperty(designation));
+                }
+                return partition;
+        }
+
+        @Override
+        public void close() {
+                // TODO Auto-generated method stub
+                props=null;
+        }
+
+}
+
+
+package com.boa.training.sender;
+
+import java.util.Properties;
+
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.serialization.StringSerializer;
+
+import com.boa.training.domain.Employee;
+import com.boa.training.partitioner.EmployeePartitioner;
+import com.boa.training.serializer.EmployeeSerializer;
+
+public class EmployeeSenderWithCustomPartitioner {
+
+        public static void main(String[] args) {
+                // TODO Auto-generated method stub
+                Properties props=new Properties();
+                props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092");
+                props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
+                
+                props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, EmployeeSerializer.class.getName());
+                //through the producer object, we can send the messages
+                props.put(ProducerConfig.PARTITIONER_CLASS_CONFIG, EmployeePartitioner.class.getName());
+                KafkaProducer<String, Employee> producer=new KafkaProducer<>(props);
+                
+                //each message to be sent to the server, is in the form of producer record
+                String topic="emp-topic";
+                for(int i=1001;i<=1010;i++) {
+                        ProducerRecord<String, Employee> record=
+                                        new ProducerRecord<>(topic, "first-set", 
+                                                        new Employee(i, "name "+i, "Developer"));
+                        producer.send(record);
+                }
+                for(int i=2001;i<=2010;i++) {
+                        ProducerRecord<String, Employee> record=
+                                        new ProducerRecord<>(topic, "second-set", 
+                                                        new Employee(i, "name "+i, "Accountant"));
+                        producer.send(record);
+                }
+                for(int i=3001;i<=3010;i++) {
+                        ProducerRecord<String, Employee> record=
+                                        new ProducerRecord<>(topic, "third-set", 
+                                                        new Employee(i, "name "+i, "Architect"));
+                        producer.send(record);
+                }
+                for(int i=4001;i<=4010;i++) {
+                        ProducerRecord<String, Employee> record=
+                                        new ProducerRecord<>(topic, "", 
+                                                        new Employee(i, "name "+i, "IT-Admin"));
+                        producer.send(record);
+                }
+                
+                for(int i=5001;i<=5010;i++) {
+                        ProducerRecord<String, Employee> record=
+                                        new ProducerRecord<>(topic, "", 
+                                                        new Employee(i, "name "+i, "Team Lead"));
+                        producer.send(record);
+                }
+                System.out.println("messages sent");
+                producer.close();
+                
+        }
+
+}
+
+bin/kafka-console-consumer.sh --topic emp-topic --bootstrap-server localhost:9092 --property print.key=true --property print.partition=true --property print.offset=true --value-deserializer com.boa.training.deserializer.EmployeeDeserializer  
+
+
+package com.boa.training.receiver;
+
+import java.time.Duration;
+import java.util.Collections;
+import java.util.Properties;
+
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRecords;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.StringDeserializer;
+
+public class ReceiverFromSpecificPartitionAndOffset {
+        public static void main(String[] args) {
+                Properties props=new Properties();
+                props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG,"localhost:9092");
+                props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+                props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+                //props.put(ConsumerConfig.GROUP_ID_CONFIG, "group-1");
+                
+                int partitionNumber=Integer.parseInt(args[0]);
+                int startingOffset=Integer.parseInt(args[1]);
+                KafkaConsumer<String, String> consumer=new KafkaConsumer<>(props);
+                TopicPartition partition=new TopicPartition("first-topic",partitionNumber);
+                
+                consumer.assign(Collections.singletonList(partition));
+                
+                consumer.seek(partition, startingOffset);
+                
+                Runtime.getRuntime().addShutdownHook(new Thread() {
+                        public void run() {
+                                consumer.close();
+                        }
+                });
+                System.out.println("waiting for messages");
+                while(true) {
+                        ConsumerRecords<String, String> records=consumer.poll(Duration.ofSeconds(30));
+                        records.forEach(record->{
+                                System.out.println("key:"+record.key()+"\tvalue:"+record.value()+
+                                                "\tpartition:"+record.partition()+"\toffset:"+record.offset());
+                        });
+                }
+                
+        }
+
+}
+
+
+
+ bin/kafka-console-consumer.sh --topic emp-topic --partition 2 --offset 15 --property  print.key=true --property print.partition=true --property print.offset=true --bootstrap-server localhost:9092
+
+bin/kafka-consumer-groups.sh --describe --bootstrap-server localhost:9092  --group group-1
+
+
+package com.boa.training.receiver;
+
+import java.time.Duration;
+import java.util.Collections;
+import java.util.List;
+import java.util.Properties;
+
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRecords;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.common.serialization.StringDeserializer;
+
+public class ReceiverWithManualCommit {
+        public static void main(String[] args) {
+                Properties props=new Properties();
+                props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG,"localhost:9092");
+                props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+                props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+                props.put(ConsumerConfig.GROUP_ID_CONFIG, "group-1");
+                props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+                props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG,false);
+                
+                
+                KafkaConsumer<String, String> consumer=new KafkaConsumer<>(props);
+                List<String> topicList=Collections.singletonList("first-topic");
+                consumer.subscribe(topicList);
+                
+                Runtime.getRuntime().addShutdownHook(new Thread() {
+                        public void run() {
+                                consumer.close();
+                        }
+                });
+                System.out.println("waiting for messages");
+                while(true) {
+                        ConsumerRecords<String, String> records=consumer.poll(Duration.ofSeconds(30));
+                        records.forEach(record->{
+                                System.out.println("key:"+record.key()+"\tvalue:"+record.value()+
+                                                "\tpartition:"+record.partition()+"\toffset:"+record.offset());
+                        });
+                        consumer.commitSync();
+                }
+                
+        }
+
+}
+
+package com.boa.training.receiver;
+
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
+
+import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.common.TopicPartition;
+
+public class EmployeeRebalanceListener implements ConsumerRebalanceListener{
+        
+        private final Consumer<String, String> consumer;
+        
+        private final Map<TopicPartition, OffsetAndMetadata> processedOffsets=
+                        new HashMap<>();
+
+        
+        
+        public EmployeeRebalanceListener(Consumer<String, String> consumer) {
+                super();
+                this.consumer = consumer;
+        }
+
+        @Override
+        public void onPartitionsRevoked(Collection<TopicPartition> partitions) {
+                // TODO Auto-generated method stub
+                System.out.println("Revoked Partitions");
+                for(TopicPartition partition:partitions) {
+                        System.out.println("Revoking: "+partition);
+                        
+                }
+                Map<TopicPartition, OffsetAndMetadata> offsets=new HashMap<>();
+                
+                for(TopicPartition partition:partitions) {
+                        OffsetAndMetadata  offset=processedOffsets.get(partition);
+                        if(offset!=null) {
+                                offsets.put(partition, offset);
+                        }
+                        
+                }
+                //commit only successfully processed offsets
+                if(!offsets.isEmpty()) {
+                        consumer.commitSync(offsets);
+                }
+                //remove revokd partition state
+                for(TopicPartition partition:partitions) {
+                        processedOffsets.remove(partition);
+                        
+                }
+                
+        }
+
+        @Override
+        public void onPartitionsAssigned(Collection<TopicPartition> partitions) {
+                // TODO Auto-generated method stub
+                System.out.println("partitions assigned");
+                for(TopicPartition partition:partitions) {
+                        System.out.println("Assigned: "+partition);
+                        
+                }
+                
+        }
+        
+        public void markProcessed(TopicPartition partition,long nextOffset) {
+                processedOffsets.put(partition, new OffsetAndMetadata(nextOffset));
+        }
+
+}
+
+
+package com.boa.training.receiver;
+
+import java.time.Duration;
+import java.util.Collections;
+import java.util.Properties;
+
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRecords;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.StringDeserializer;
+
+public class EmployeeCSVConsumer {
+public static void main(String[] args) {
+        Properties props=new Properties();
+        props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG,"localhost:9092");
+        props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+        props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
+        props.put(ConsumerConfig.GROUP_ID_CONFIG, "employee-group");
+        props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG,false);
+        KafkaConsumer<String, String> consumer=new KafkaConsumer<>(props);
+        String topic="employee-topic";//topic where csv messages are stored
+        
+        try {
+                
+                consumer.subscribe(Collections.singletonList(topic),new EmployeeRebalanceListener(consumer));
+                while(true) {
+                        ConsumerRecords<String, String> records=consumer.poll(Duration.ofSeconds(30));
+                        records.forEach(record->{
+                                System.out.println("processing "+record.value());
+                                TopicPartition partition=new TopicPartition(record.topic(),record.partition());
+                                
+                                consumer.commitSync(Collections.singletonMap(partition, new OffsetAndMetadata(record.offset()+1)));
+                        });
+                        
+                }
+        }catch(Exception e) {
+                System.out.println("Exception in processing the message");
+        }finally {
+                consumer.close();
+        }
+        
+        
+        
+}
+}
+
+
+bin/kafka-topics.sh --create --topic  employee-topic --partitions 4 --bootstrap-server localhost:9092
+
+
+bin/kafka-console-producer.sh --topic employee-topic --bootstrap-server localhost:9092
+
+ bin/kafka-consumer-groups.sh --describe --bootstrap-server localhost:9092  --group employee-group
+
+
+https://cdn.spring.io/spring-tools/release/dist/5.4.0.RELEASE/e4.41/spring-tools-for-eclipse-5.4.0.RELEASE-e4.41.0-win32.win32.x86_64.zip
+
+
+bin/connect-standalone.sh config/connect-standalone.properties 
+
+
+http://localhost:8083/connectors
+
+add this line to the end of ~/kafka_2.12-3.4.1/config/connect-standalone.properties
+
+plugin.path=/home/student/kafka_2.12-3.4.1/libs/
+
+POST  http://localhost:8083/connectors
+
+header: Content-Type application/json
+
+{
+    "name":"test-file-src-connector",
+    "config":{
+      "connector.class":"FileStreamSource",
+       "tasks.max":1,
+       "file":"/home/student/input/test.txt",
+        "topic":"file-src-topic"
+    }
+}
+
+
+bin/kafka-topics.sh --list --bootstrap-server localhost:9092
+
+
+student@ubuntu:~/kafka_2.12-3.4.1$ bin/kafka-console-consumer.sh --topic file-src-topic --bootstrap-server localhost:9092 --from-beginning
+
+
+echo this is another text >> /home/student/input/test.txt
+
+POST  http://localhost:8083/connectors
+
+header: Content-Type application/json
+
+{
+    "name":"file-sink-connector",
+    "config":{
+    "connector.class":"FileStreamSink",
+    "tasks.max":1,
+    "file":"/home/student/output/test-out.txt",
+    "topics":"file-src-topic"
+    }
+}
+
+
+tail -f /home/student/output/test-out.txt 
+
+modify the following properties in $KAFKA_HOME/config/connect-standalone.properties
+
+key.converter.schemas.enable=false
+value.converter.schemas.enable=false
+
+DELETE http://localhost:8083/connectors/test-file-src-connector
+
+DELETE http://localhost:8083/connectors/file-sink-connector
+
+POST  http://localhost:8083/connectors
+
+header: Content-Type application/json
+
+{
+    "name":"file-src-etl-connector",
+    "config":{
+      "connector.class":"FileStreamSource",
+       "tasks.max":1,
+       "file":"/home/student/input/test.txt",
+        "topic":"file-src-etl-topic"
+    }
+}
+
+<dependencies>
+  <dependency>
+    <groupId>org.apache.kafka</groupId>
+    <artifactId>kafka-streams</artifactId>
+    <version>3.4.1</version>
+</dependency>
+  </dependencies>
+  
+  
+  package com.boa.training.streams;
+
+import java.util.Properties;
+
+import org.apache.kafka.common.serialization.Serdes.StringSerde;
+import org.apache.kafka.streams.KafkaStreams;
+import org.apache.kafka.streams.StreamsBuilder;
+import org.apache.kafka.streams.StreamsConfig;
+import org.apache.kafka.streams.Topology;
+import org.apache.kafka.streams.kstream.KStream;
+
+public class FileETLStreamingApp {
+        public static void main(String[] args) {
+                Properties props=new Properties();
+                props.put(StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092");
+                props.put(StreamsConfig.APPLICATION_ID_CONFIG, "file-etl-app");
+                props.put(StreamsConfig.DEFAULT_KEY_SERDE_CLASS_CONFIG, StringSerde.class.getName());
+                props.put(StreamsConfig.DEFAULT_VALUE_SERDE_CLASS_CONFIG, StringSerde.class.getName());
+                KafkaStreams streams=new KafkaStreams(createTopology(), props);
+                streams.start();
+                System.out.println("streaming started");
+                try {
+                        Thread.sleep(10*60*1000);
+                } catch (InterruptedException e) {
+                        // TODO Auto-generated catch block
+                        e.printStackTrace();
+                }
+                streams.close();
+                System.out.println("streaming stopped");
+                
+        }
+        
+        static Topology createTopology() {
+                String inputTopic="file-src-etl-topic";
+                String outputTopic="file-sink-etl-topic";
+                
+                StreamsBuilder builder=new StreamsBuilder();
+                KStream<String, String> inputStream=builder.stream(inputTopic);
+                KStream<String, String> transformedStream=inputStream.mapValues(v->{
+                System.out.println("processing "+v);
+                return v.toUpperCase();
+                });
+                transformedStream.to(outputTopic);
+                return builder.build();
+        }
+
+}
+
+
+bin/kafka-console-consumer.sh --topic file-sink-etl-topic --bootstrap-server localhost:9092 --from-beginning
+
+
+POST  http://localhost:8083/connectors
+
+header: Content-Type application/json
+
+body:
+    
+    
+{
+    "name":"file-sink-etl-connector",
+    "config":{
+    "connector.class":"FileStreamSink",
+    "tasks.max":1,
+    "file":"/home/student/output/transformed.txt",
+    "topics":"file-sink-etl-topic"
+    }
+}
+
+
+sudo apt install curl
+
+curl http://localhost:8083/connectors
+
+ sudo mysql 
+ 
+ mysql> create user 'appuser'@'localhost' identified by 'password123';
+
+
+mysql> grant all on trainingdb.* to 'appuser'@'localhost';
+
+mysql> create database trainingdb;
+Query OK, 1 row affected (0.01 sec)
+
+
+mysql> use trainingdb;
+Database changed
+mysql> create table employee(id integer auto_increment,name varchar(20),designation varchar(20),primary  key(id));
+Query OK, 0 rows affected (0.08 sec)
+
+mysql> insert into employee values(1001,"Arvind","Developer");
+Query OK, 1 row affected (0.05 sec)
+
+mysql> insert into employee(name,designation) values("Surya","Accountant");
+Query OK, 1 row affected (0.17 sec)
+
+mysql> insert into employee(name,designation) values("Arun","Architect");
+Query OK, 1 row affected (0.01 sec)
+
+mysql> select * from employee;
+
+
+https://www.confluent.io/hub/confluentinc/kafka-connect-jdbc
+
+https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar
+
+POST  http://localhost:8083/connectors
+
+header: Content-Type application/json
+
+body:
+
+{
+    "name":"jdbc-src-etl-connector",
+    "config":{
+     "connector.class": "io.confluent.connect.jdbc.JdbcSourceConnector",
+    "tasks.max": "1",
+    "connection.url": "jdbc:mysql://localhost:3306/trainingdb?user=appuser&password=password123",
+    "mode": "incrementing",
+    "incrementing.column.name": "id",
+    "topic.prefix": "mysql-topic-",
+    "table.whitelist":"employee",
+    "mode":"incrementing"
+ 
+   
+    }
+}
+
+bin/kafka-console-consumer.sh --topic mysql-topic-employee --bootstrap-server localhost:9092 --from-beginning

@@ -1,0 +1,291 @@
+Committing the offset:
+
+By default a message is committed for a consumer group within 5 seconds of a consumer of the group receiving that message. Only after committing the offset, the current offset for that group is updated.
+If the commit does not happen, it will be treated as an  unconsumed message.
+The auto commit interval (5 seconds) can be modified by changing the property auto.commit.interval.ms.
+
+If you want a message to be committed only after updating a backend storage, manual commit is more preferred than auto commit.
+
+By setting , auto.commit.enable to false, we enable manual commit.
+
+consumer	partitions
+consumer-1------0,1,2,3
+
+consumer-2 joins the group
+
+consumer-1---0,1
+consumer-2---2,3
+
+
+RebalanceListener is an interface which contains the following methods.
+
+callback				Practical use
+
+onPartitionsRevoked()			commit processed offsets and release resources
+onPartitionsAssigned()			Initialize resources for new partitions
+
+
+In kafka, offset and OffsetMetaData are used by consumers to track their reading progress in a partition
+
+
+Kafka connect:
+
+Kafka connect is the process of importing data from external datasources into a kafka topic or exporting data from kafka topic to external datasources.
+External data sources include rdbms, nosql dbs, file system, webserver and etc.
+
+source source-connector							sink-connector	sink
+rdbms------->Kafka Topic-1------>Streaming App---------->Kafka Topic-2----------------->No Sql DB
+    extract			  transform				load
+
+Streaming App acts as both consumer and producer.
+
+
+Kafka connect process uses kafka connectors.
+connectors are readymade components which import data from a kafka topic and export data to a  kafka topic.
+
+Connectors are of two types:
+
+1.  source connector-------import data from datasource(source) to topic
+2.  sink connector----------exports data from topic to datasource(sink)
+
+The connectors are developed using kafka-connect api.
+
+The connectors are either provided by apache kafka or third party vendors like confluent,lenses-io and etc.
+We can also develop our own connectors.
+
+	file-source-connector
+file---------------->kafka-topic
+~/input/test.txt	file-src-topic
+
+
+steps:
+1.  create   the file /home/student/input/test.txt and add some content to it.
+
+2. add the line at the end of config/connect-standalone.properties 
+
+plugin.path=/home/student/kafka_2.12-3.4.1/libs/
+
+3. start the connect process.
+
+open a new terminal tab , navigate to ~/kafka_2.12-3.41 and run the following command.
+
+bin/connect-standalone.sh config/connect-standalone.properties 
+
+connect process runs at port 8083
+
+3. start the file source connector.
+
+send a post request to http://localhost:8083 as shown below.
+
+POST  http://localhost:8083/connectors
+
+header: Content-Type application/json
+
+{
+    "name":"test-file-src-connector",
+    "config":{
+      "connector.class":"FileStreamSource",
+       "tasks.max":1,
+       "file":"/home/student/input/test.txt",
+        "topic":"file-src-topic"
+    }
+}
+
+4. open a new terminal and try consuming messages from file-src-topic.
+
+bin/kafka-console-consumer.sh --topic file-src-topic --bootstrap-server localhost:9092 --from-beginning
+
+5. add new lines to the file /home/student/input/test.txt using the following command.
+
+echo this is another text >> /home/student/input/test.txt
+
+This will be immediately published to file-src-topic.
+
+	file-src-connector	 file-sink-connector
+	extract			load
+file---------------->kafka-topic------------>file
+~/input/test.txt	file-src-topic	    ~/output/test-out.txt
+
+6. Add a file-sink-connector by sending post request to http://localhost:8083/connectors as shown below.
+
+POST  http://localhost:8083/connectors
+
+header: Content-Type application/json
+
+{
+    "name":"file-sink-connector",
+    "config":{
+    "connector.class":"FileStreamSink",
+    "tasks.max":1,
+    "file":"/home/student/output/test-out.txt",
+    "topics":"file-src-topic"
+    }
+}
+
+Now the content of file-src-topic will be published to the file /home/student/output/test-out.txt.
+
+Before starting the sink connector , ensure that /home/student/output directory is created.
+
+	extract					transform				load
+file---------------->kafka-topic-1---------->streaming app------------->kafka-topic-2------------>file
+~/input/test.txt     file-src-etl-topic  convert to uppercase	file-sink-etl-topic ~/output/tranformed.txt
+
+
+steps:
+1.  create   the file /home/student/input/test.txt and add some content to it.
+
+2. add the line at the end of config/connect-standalone.properties 
+
+plugin.path=/home/student/kafka_2.12-3.4.1/libs/
+
+3. start the connect process.
+
+open a new terminal tab , navigate to ~/kafka_2.12-3.41 and run the following command.
+
+bin/connect-standalone.sh config/connect-standalone.properties 
+
+connect process runs at port 8083
+
+3. start the file source connector.
+
+send a post request to http://localhost:8083 as shown below.
+
+POST  http://localhost:8083/connectors
+
+header: Content-Type application/json
+
+{
+    "name":"file-src-etl-connector",
+    "config":{
+      "connector.class":"FileStreamSource",
+       "tasks.max":1,
+       "file":"/home/student/input/test.txt",
+        "topic":"file-src-etl-topic"
+    }
+}
+
+4.  create the streaming app
+				streaming-app
+	file-src-etl-topic----------------------->file-sink-etl-topic
+			 convert to upper case
+
+The flow is called Topology.
+Topology includes input topic, tranformation logic and output topic.
+
+kafka-streams library is used to write streaming app.
+
+SerDe-------combination of Serializer and Deserializer.
+
+
+package com.boa.training.streams;
+
+import java.util.Properties;
+
+import org.apache.kafka.common.serialization.Serdes.StringSerde;
+import org.apache.kafka.streams.KafkaStreams;
+import org.apache.kafka.streams.StreamsBuilder;
+import org.apache.kafka.streams.StreamsConfig;
+import org.apache.kafka.streams.Topology;
+import org.apache.kafka.streams.kstream.KStream;
+
+public class FileETLStreamingApp {
+        public static void main(String[] args) {
+                Properties props=new Properties();
+                props.put(StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092");
+                props.put(StreamsConfig.APPLICATION_ID_CONFIG, "file-etl-app");
+                props.put(StreamsConfig.DEFAULT_KEY_SERDE_CLASS_CONFIG, StringSerde.class.getName());
+                props.put(StreamsConfig.DEFAULT_VALUE_SERDE_CLASS_CONFIG, StringSerde.class.getName());
+                KafkaStreams streams=new KafkaStreams(createTopology(), props);
+                streams.start();
+                System.out.println("streaming started");
+                try {
+                        Thread.sleep(10*60*1000);
+                } catch (InterruptedException e) {
+                        // TODO Auto-generated catch block
+                        e.printStackTrace();
+                }
+                streams.close();
+                System.out.println("streaming stopped");
+                
+        }
+        
+        static Topology createTopology() {
+                String inputTopic="file-src-etl-topic";
+                String outputTopic="file-sink-etl-topic";
+                
+                StreamsBuilder builder=new StreamsBuilder();
+                KStream<String, String> inputStream=builder.stream(inputTopic);
+                KStream<String, String> transformedStream=inputStream.mapValues(v->{
+                System.out.println("processing "+v);
+                return v.toUpperCase();
+                });
+                transformedStream.to(outputTopic);
+                return builder.build();
+        }
+
+}
+
+
+
+5. start the sink connector
+
+POST  http://localhost:8083/connectors
+
+header: Content-Type application/json
+
+body:
+    
+    
+{
+    "name":"file-sink-etl-connector",
+    "config":{
+    "connector.class":"FileStreamSink",
+    "tasks.max":1,
+    "file":"/home/student/output/transformed.txt",
+    "topics":"file-sink-etl-topic"
+    }
+}
+
+source source-connector							   sink-connector	sink
+rdbms------------->Kafka Topic-1------>Streaming App---------->Kafka Topic-2----------------->No Sql DB
+mysql   extract			       transform				load		     mongodb
+
+id-----323333				calculate salary					id----323333
+name----Arjun											name--Arjun
+designation----Developer							designation----Developer
+										salary-------45000
+
+1.  create the employee table in mysql.
+
+mysql> create user 'appuser'@'localhost' identified by 'password123';
+
+
+mysql> grant all on trainingdb.* to 'appuser'@'localhost';
+
+mysql> create database trainingdb;
+Query OK, 1 row affected (0.01 sec)
+
+
+mysql> use trainingdb;
+Database changed
+mysql> create table employee(id integer auto_increment,name varchar(20),designation varchar(20),primary  key(id));
+Query OK, 0 rows affected (0.08 sec)
+
+mysql> insert into employee values(1001,"Arvind","Developer");
+Query OK, 1 row affected (0.05 sec)
+
+mysql> insert into employee(name,designation) values("Surya","Accountant");
+Query OK, 1 row affected (0.17 sec)
+
+mysql> insert into employee(name,designation) values("Arun","Architect");
+Query OK, 1 create database trainingdb;row affected (0.01 sec)
+
+mysql> select * from employee;
+
+2.  Download confluent's jdbc source connector version 10.0.0 from https://www.confluent.io/hub/confluentinc/kafka-connect-jdbc.
+
+3. Extract this file and copy lib/kafka-connect-jdbc-10.0.0.jar to $KAFKA_HOME/libs directory
+
+4. Download mysql jdbc driver from https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar to $KAFKA_HOME/libs direcctory.
+
+5. 

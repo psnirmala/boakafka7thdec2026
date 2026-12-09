@@ -277,4 +277,6 @@ When it is registered for the first time, the log-end-offset and current-offset 
 
 If you want the newly registered group to consume all the older unconsumed messages, the auto.offset.reset property should be set to earliest.
 
+When a consumer is not part of any consumer group, the respective consumer can be assigned a partition by the developer and also the exact offset from where the consumer can consume can be assigned.
+
 
