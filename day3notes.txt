@@ -1,0 +1,310 @@
+source source-connector	
+		mysql-topic-employee			mongo-topic-employee   sink-connector	sink
+rdbms------------->Kafka Topic-1------>Streaming App---------->Kafka Topic-2----------------->No Sql DB
+mysql   extract			       transform				load		     mongodb
+
+id-----323333				calculate salary					id----323333
+name----Arjun											name--Arjun
+designation----Developer							designation----Developer
+										salary-------45000
+
+1.  create the employee table in mysql.
+
+mysql> create user 'appuser'@'localhost' identified by 'password123';
+
+
+mysql> grant all on trainingdb.* to 'appuser'@'localhost';
+
+mysql> create database trainingdb;
+Query OK, 1 row affected (0.01 sec)
+
+
+mysql> use trainingdb;
+Database changed
+mysql> create table employee(id integer auto_increment,name varchar(20),designation varchar(20),primary  key(id));
+Query OK, 0 rows affected (0.08 sec)
+
+mysql> insert into employee values(1001,"Arvind","Developer");
+Query OK, 1 row affected (0.05 sec)
+
+mysql> insert into employee(name,designation) values("Surya","Accountant");
+Query OK, 1 row affected (0.17 sec)
+
+mysql> insert into employee(name,designation) values("Arun","Architect");
+Query OK, 1 create database trainingdb;row affected (0.01 sec)
+
+mysql> select * from employee;
+
+2.  Download confluent's jdbc source connector version 10.0.0 from https://www.confluent.io/hub/confluentinc/kafka-connect-jdbc.
+
+3. Extract this file and copy lib/kafka-connect-jdbc-10.0.0.jar to $KAFKA_HOME/libs directory
+
+4. Download mysql jdbc driver from https://repo1.maven.org/maven2/com/mysql/mysql-connector-j/8.0.33/mysql-connector-j-8.0.33.jar to $KAFKA_HOME/libs direcctory.
+
+5. Start the jdbc-source-connector by sending the post request as shown below.
+
+
+POST  http://localhost:8083/connectors
+
+header: Content-Type application/json
+
+body:
+
+{
+    "name":"jdbc-src-etl-connector-1",
+    "config":{
+     "connector.class": "io.confluent.connect.jdbc.JdbcSourceConnector",
+    "tasks.max": "1",
+    "connection.url": "jdbc:mysql://localhost:3306/trainingdb?user=appuser&password=password123",
+    "mode": "incrementing",
+    "incrementing.column.name": "id",
+    "topic.prefix": "mysql-etl-topic-",
+    "table.whitelist":"employee",
+    "mode":"incrementing"
+ 
+   
+    }
+}
+6.  Create the  streaming app.
+
+User defined Serde should implement Serde interface which contains two methods namely serializer() and deserializer().
+
+package com.boa.training.domain;
+
+public class Employee {
+        private int id;
+        private String name;
+        private String designation;
+        private double salary;
+        public int getId() {
+                return id;
+        }
+        public void setId(int id) {
+                this.id = id;
+        }
+        public String getName() {
+                return name;
+        }
+        public void setName(String name) {
+                this.name = name;
+        }
+        public String getDesignation() {
+                return designation;
+        }
+        public void setDesignation(String designation) {
+                this.designation = designation;
+        }
+        public Employee(int id, String name, String designation) {
+                super();
+                this.id = id;
+                this.name = name;
+                this.designation = designation;
+        }
+        public Employee() {
+                super();
+                // TODO Auto-generated constructor stub
+        }
+        @Override
+        public String toString() {
+                return "Employee [id=" + id + ", name=" + name + ", designation=" + designation + "]";
+        }
+        public double getSalary() {
+                return salary;
+        }
+        public void setSalary(double salary) {
+                this.salary = salary;
+        }
+        
+        
+        
+
+}
+
+package com.boa.training.serde;
+
+import org.apache.kafka.common.serialization.Deserializer;
+import org.apache.kafka.common.serialization.Serde;
+import org.apache.kafka.common.serialization.Serializer;
+
+import com.boa.training.domain.Employee;
+
+public class EmployeeSerde implements Serde<Employee>{
+
+        @Override
+        public Serializer<Employee> serializer() {
+                // TODO Auto-generated method stub
+                return new EmployeeSerializer();
+        }
+
+        @Override
+        public Deserializer<Employee> deserializer() {
+                // TODO Auto-generated method stub
+                return new EmployeeDeserializer();
+        }
+
+}
+
+package com.boa.training.streams;
+
+import java.util.Properties;
+
+import org.apache.kafka.common.serialization.Serdes.StringSerde;
+import org.apache.kafka.streams.KafkaStreams;
+import org.apache.kafka.streams.StreamsBuilder;
+import org.apache.kafka.streams.StreamsConfig;
+import org.apache.kafka.streams.Topology;
+import org.apache.kafka.streams.kstream.KStream;
+
+import com.boa.training.domain.Employee;
+import com.boa.training.serde.EmployeeSerde;
+
+public class MysqlToMongodbETLApp {
+        public static void main(String[] args) {
+                Properties props=new Properties();
+                props.put(StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092");
+                props.put(StreamsConfig.APPLICATION_ID_CONFIG, "file-etl-app");
+                props.put(StreamsConfig.DEFAULT_KEY_SERDE_CLASS_CONFIG, StringSerde.class.getName());
+                props.put(StreamsConfig.DEFAULT_VALUE_SERDE_CLASS_CONFIG, EmployeeSerde.class.getName());
+                KafkaStreams streams=new KafkaStreams(createTopology(), props);
+                streams.start();
+                System.out.println("streaming started");
+                try {
+                        Thread.sleep(10*60*1000);
+                } catch (InterruptedException e) {
+                        // TODO Auto-generated catch block
+                        e.printStackTrace();
+                }
+                streams.close();
+                System.out.println("streaming stopped");
+                
+        }
+        
+        static Topology createTopology() {
+                String inputTopic="mysql-etl-topic-employee";
+                String outputTopic="mongo-topic-employee";
+                
+                StreamsBuilder builder=new StreamsBuilder();
+                KStream<String, Employee> inputStream=builder.stream(inputTopic);
+                KStream<String, Employee> transformedStream=inputStream.mapValues(e->{
+                int id=e.getId();
+                String designation=e.getDesignation();
+                System.out.println("processing employee with id "+id);
+                
+                Employee e1=new Employee(id, e.getName(), designation);
+                double salary=30000;
+                if(designation.equals("Developer")) {
+                        salary=40000;
+                }
+                else if(designation.equals("Accountant")) {
+                        salary=35000;
+                }
+                else if(designation.equals("Architect")) {
+                        salary=80000;
+                }
+                e1.setSalary(salary);
+                return e1;
+                });
+                
+                transformedStream.to(outputTopic);
+                return builder.build();
+        }
+
+}
+
+7. Run the streaming app.
+
+It picks up the  data from mysql-topic-employee, adds the salary field and writes it to mongo-topic-employee.
+
+8. Download mongodb sink connector from https://github.com/mongodb/mongo-kafka/releases/download/r3.0.0/mongodb-kafka-connect-mongodb-3.0.0.zip and  extract it.
+
+9. From the extracted directory, copy lib\mongo-kafka-connect-confluent-3.0.0.jar to $KAFKA_HOME\libs  directory
+
+10. Start the mongodb sink connector with the following details.
+
+POST http://localhost:8083/connectors
+
+Content-Type: application/json
+
+body
+
+{
+  "name": "mongo-sink-connector",
+  "config": {
+    "connector.class": "com.mongodb.kafka.connect.MongoSinkConnector",
+    "tasks.max": "1",
+    "topics": "mongo-topic-employee",
+    "connection.uri": "mongodb://localhost:27017",
+    "database": "etldb",
+    "collection": "emp",
+    "key.converter": "org.apache.kafka.connect.storage.StringConverter",
+    "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "value.converter.schemas.enable": "false"
+  }
+}
+
+11.  if the streaming app has stopped, restart the streaming app
+
+12. insert a new row in mysql and ensure that is visible in mongodb table with salary field.
+
+KTable:
+
+KTable is an abstraction in kafka streams that represents continuously updated table of data, where each record is identified by a key.
+
+if kafka receives records,
+
+101:Developer
+101:Team Lead
+102:Accounts Manager
+101:Project Manager
+102:Vice President
+
+
+Ktable data:
+101: Project Manager
+102: Vice President
+
+		KStream		KTable
+Data		Every event	current state
+Update		New Event	Updates the key value
+
+Account		Amount
+A101		100
+A102		200
+A101		150
+A102		300
+A101		500
+
+
+A101-----750
+A102-----500
+
+standalone application + middleware  services = enterprise application
+
+middleware services include life cycle management, connection pooling , multithreading, transaction, security and etc.
+
+spring framework provides services like life cycle management,  transaction , security and etc.
+
+java based webservers like Tomcat provides services like connection pooling, multithreading and etc.
+
+spring boot provides easier way to integrate spring framework and web servers like tomcat
+
+spring boot makes configuring maven dependencies easier.
+
+client tier----->presentation tier------->service tier------->resource tier
+angular js---->	controller		  sender code		kafka
+or 
+react
+
+
+Kafka Template: 
+Kafka Template provides an abstract layer on top of Kafka  Producer and Kafka Consumer.
+
+It is a high level wrapper around Kafka Producer and Consumer.
+
+
+
+
+
+
+
+
