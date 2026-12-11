@@ -624,3 +624,5 @@ spring.kafka.consumer.value-deserializer=org.springframework.kafka.support.seria
 
 spring.kafka.consumer.properties.spring.json.default.trusted.packages=com.boa.training.sender.domain
 server.port=8081
+
+

@@ -1,0 +1,609 @@
+https://github.com/psnirmala/boakafka7thdec2026.git
+
+
+
+
+
+
+spring.application.name=kafka-receiver
+
+spring.kafka.bootstrap-servers=localhost:9092
+spring.kafka.consumer.auto-offset-reset=earliest
+spring.kafka.consumer.key-deserializer=org.apache.kafka.common.serialization.StringDeserializer
+spring.kafka.consumer.value-deserializer=org.springframework.kafka.support.serializer.JsonDeserializer
+spring.kafka.consumer.properties.spring.json.value.default.type=com.boa.training.receiver.domain.Customer
+spring.kafka.consumer.group-id=test-group-2
+
+server.port=8081
+spring.kafka.consumer.properties.spring.json.use.type.headers=false
+
+package com.boa.training.receiver.service;
+
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.stereotype.Service;
+
+import com.boa.training.receiver.domain.Customer;
+
+
+
+
+
+@Service
+public class CustomerConsumer {
+        
+        @KafkaListener(topics="customer-topic")
+        public void consumer(Customer  c) {
+                System.out.println("Received");
+                System.out.println(c.getId()+"\t"+c.getName()+"\t"+c.getEmail());
+        }
+
+}
+
+
+spring.kafka.bootstrap-servers=localhost:9092
+spring.kafka.streams.application-id=account-aggregation-app
+
+
+package com.boa.training.streams;
+
+import org.apache.kafka.common.serialization.Serdes;
+import org.apache.kafka.streams.StreamsBuilder;
+import org.apache.kafka.streams.kstream.Grouped;
+import org.apache.kafka.streams.kstream.KGroupedStream;
+import org.apache.kafka.streams.kstream.KStream;
+import org.apache.kafka.streams.kstream.KTable;
+import org.apache.kafka.streams.kstream.Materialized;
+import org.apache.kafka.streams.kstream.Produced;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.kafka.annotation.EnableKafkaStreams;
+
+
+@Configuration
+@EnableKafkaStreams
+public class KafkaStreamsConfig {
+        
+        @Bean
+        public KStream<String, Long> processTransactions(StreamsBuilder builder){
+                KStream<String, String> transactions=builder.stream("transactions-topic");
+                KStream<String, Long> amounts=transactions.mapValues(v->{
+                        System.out.println("processing "+v);
+                try {        
+                return Long.parseLong(v);}
+                catch(NumberFormatException  e) {
+                        System.out.println("number not correct format");
+                return 0L;        
+                }});
+                KGroupedStream<String, Long> groupedStream=amounts.groupByKey(Grouped.with(Serdes.String(),Serdes.Long()));
+                KTable<String, Long> accountTotals=groupedStream.aggregate(()->0L,
+                                (account,amount,total)->total+amount, Materialized.with(Serdes.String(), Serdes.Long()));
+                accountTotals.toStream().foreach((account,total)->
+                System.out.println("Account: "+account+" Total: "+total));
+                accountTotals.toStream().to("account-totals-topic",Produced.with(Serdes.String(), Serdes.Long()));
+                return amounts;
+        }
+
+}
+
+
+
+spring.application.name=kafka-streams
+spring.kafka.bootstrap-servers=localhost:9092
+spring.kafka.streams.application-id=account-aggregation-app
+
+spring.kafka.streams.properties.default.key.serde=org.apache.kafka.common.serialization.Serdes$StringSerde
+spring.kafka.streams.properties.default.value.serde=org.apache.kafka.common.serialization.Serdes$StringSerde
+
+bin/kafka-topics.sh --create --topic  transactions-topic --partitions 4 --bootstrap-server  localhost:9092
+bin/kafka-topics.sh --create --topic  account-totals-topic --partitions 4 --bootstrap-server  localhost:9092
+
+
+bin/kafka-console-producer.sh --topic transactions-topic --bootstrap-server localhost:9092 --property parse.key=true --property key.separator=,
+
+a101,300
+a102,500
+a101,400
+a102,600
+a101,800
+
+
+
+bin/kafka-console-consumer.sh --topic account-totals-topic --bootstrap-server localhost:9092 --from-beginning --property print.key=true --value-deserializer org.apache.kafka.common.serialization.LongDeserializer
+
+
+application.properties
+
+spring.application.name=kafka-streams-error-handler
+spring.kafka.bootstrap-servers=localhost:9092
+spring.kafka.producer.key-serializer=org.apache.kafka.common.serialization.StringSerializer
+spring.kafka.producer.value-serializer=org.apache.kafka.common.serialization.StringSerializer
+spring.kafka.consumer.key-deserializer=org.apache.kafka.common.serialization.StringDeserializer
+spring.kafka.consumer.value-deserializer=org.apache.kafka.common.serialization.StringDeserializer
+spring.kafka.consumer.group-id=order-group
+spring.kafka.consumer.auto-offset-reset=earliest
+
+ bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic orders --partitions 3
+
+bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic orders-DLT --partitions 3
+
+
+package com.boa.training.errorhandlerdemo;
+
+import org.apache.kafka.common.TopicPartition;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
+import org.springframework.kafka.core.ConsumerFactory;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
+import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.util.backoff.FixedBackOff;
+
+@Configuration
+public class KafkaConsumerConfig {
+        
+        private final KafkaStreamsErrorHandlerApplication kafkaStreamsErrorHandlerApplication;
+
+        KafkaConsumerConfig(KafkaStreamsErrorHandlerApplication kafkaStreamsErrorHandlerApplication) {
+                this.kafkaStreamsErrorHandlerApplication = kafkaStreamsErrorHandlerApplication;
+        }
+
+        @Bean
+        public DefaultErrorHandler errorHandler(KafkaTemplate<String, String> template) {
+                DeadLetterPublishingRecoverer recoverer=
+                                new DeadLetterPublishingRecoverer(template,(record,exception)->{
+                                        return new TopicPartition("orders-DLT",record.partition());
+                                }
+                                );
+                //3 seconds interval, 4 retries
+                
+                FixedBackOff backoff=new FixedBackOff(3000,4);
+                return new DefaultErrorHandler(recoverer,backoff);
+                
+        }
+        
+        @Bean
+        public ConcurrentKafkaListenerContainerFactory<String, String> 
+                        kafkaListenerContainerFactory(ConsumerFactory<String, String> consumerFactory,
+                                        DefaultErrorHandler errorHandler){
+                ConcurrentKafkaListenerContainerFactory<String, String> 
+                        listenerFactory=new ConcurrentKafkaListenerContainerFactory<>();
+                listenerFactory.setConsumerFactory(consumerFactory);
+                listenerFactory.setCommonErrorHandler(errorHandler);
+                return listenerFactory;
+        }
+        
+        
+
+}
+
+package com.boa.training.errorhandlerdemo;
+
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.stereotype.Component;
+
+@Component
+public class OrderConsumer {
+        
+        @KafkaListener(topics = "orders",groupId = "orders-group")
+        public void consumer(String message) {
+                System.out.println("received "+message);
+                if(message.contains("FAIL")) {
+                        throw new RuntimeException("order-processing-failed");
+                }
+                System.out.println("order successfully processed "+message);
+                
+        }
+
+}
+
+
+bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic orders
+5001,CREATED
+5002,FAIL
+5003,CREATED
+5004,PLACED
+5005,FAIL  
+
+
+bin/kafka-console-consumer.sh --topic orders-DLT --bootstrap-server localhost:9092 --from-beginning
+
+
+package com.boa.training.errorhandlerdemo;
+
+public class Customer {
+        private int id;
+        private String name;
+        
+        public int getId() {
+                return id;
+        }
+        public void setId(int id) {
+                this.id = id;
+        }
+        public String getName() {
+                return name;
+        }
+        public void setName(String name) {
+                this.name = name;
+        }
+        
+        public Customer() {
+                super();
+                // TODO Auto-generated constructor stub
+        }
+        public Customer(int id, String name) {
+                super();
+                this.id = id;
+                this.name = name;
+        }
+        
+        
+        
+        
+
+}
+
+
+spring.application.name=kafka-streams-error-handler
+spring.kafka.bootstrap-servers=localhost:9092
+
+spring.kafka.consumer.key-deserializer=org.apache.kafka.common.serialization.StringDeserializer
+spring.kafka.consumer.value-deserializer=org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+spring.kafka.consumer.properties.deserializer.value.delegate.class=org.springframework.kafka.support.serializer.JsonDeserializer
+spring.kafka.consumer.group-id=customer-data-group
+spring.kafka.consumer.auto-offset-reset=earliest
+spring.kafka.consumer.properties.spring.json.value.default.type=com.boa.training.errorhandlerdemo.Customer
+server.port=8081
+spring.kafka.consumer.properties.spring.json.use.type.headers=false
+
+
+package com.boa.training.errorhandlerdemo;
+
+import org.apache.kafka.common.TopicPartition;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
+import org.springframework.kafka.core.ConsumerFactory;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
+import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.util.backoff.FixedBackOff;
+
+@Configuration
+public class KafkaConsumerConfig {
+        
+        
+        @Bean
+        public DefaultErrorHandler errorHandler(KafkaTemplate<String, String> template) {
+                DeadLetterPublishingRecoverer recoverer=
+                                new DeadLetterPublishingRecoverer(template,(record,exception)->{
+                                        return new TopicPartition(record.topic()+"-DLT",record.partition());
+                                }
+                                );
+                //3 seconds interval, 4 retries
+                
+                FixedBackOff backoff=new FixedBackOff(3000,4);
+                return new DefaultErrorHandler(recoverer,backoff);
+                
+        }
+        
+        /*@Bean
+        public ConcurrentKafkaListenerContainerFactory<String, String> 
+                        kafkaListenerContainerFactory(ConsumerFactory<String, String> consumerFactory,
+                                        DefaultErrorHandler errorHandler){
+                ConcurrentKafkaListenerContainerFactory<String, String> 
+                        listenerFactory=new ConcurrentKafkaListenerContainerFactory<>();
+                listenerFactory.setConsumerFactory(consumerFactory);
+                listenerFactory.setCommonErrorHandler(errorHandler);
+                return listenerFactory;
+        }*/
+        
+        
+
+}
+
+package com.boa.training.errorhandlerdemo;
+
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.stereotype.Component;
+
+@Component
+public class CustomerConsumer {
+        
+        @KafkaListener(topics = "customer-data-topic",groupId = "cust-group")
+        public void consumer(Customer c) {
+                System.out.println("customer recceived");
+                System.out.println(c.getId()+"\t"+c.getName());
+        }
+
+}
+
+
+spring.kafka.consumer.properties.spring.deserializer.value.delegate.class=org.springframework.kafka.support.serializer.JsonDeserializer
+
+
+package com.boa.training.errorhandlerdemo;
+
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.apache.kafka.common.serialization.Serializer;
+import org.apache.kafka.common.serialization.StringSerializer;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.kafka.config.ConcurrentKafkaListenerContainerFactory;
+import org.springframework.kafka.core.ConsumerFactory;
+import org.springframework.kafka.core.DefaultKafkaProducerFactory;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.core.ProducerFactory;
+import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
+import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.kafka.support.serializer.DelegatingByTypeSerializer;
+import org.springframework.kafka.support.serializer.JsonSerializer;
+import org.springframework.util.backoff.FixedBackOff;
+
+@Configuration
+public class KafkaConsumerConfig {
+        
+        
+        @Bean
+        public DefaultErrorHandler errorHandler(KafkaTemplate<Object,Object> template) {
+                DeadLetterPublishingRecoverer recoverer=
+                                new DeadLetterPublishingRecoverer(template,(record,exception)->{
+                                        return new TopicPartition(record.topic()+"-DLT",record.partition());
+                                }
+                                );
+                //3 seconds interval, 4 retries
+                
+                FixedBackOff backoff=new FixedBackOff(3000,4);
+                return new DefaultErrorHandler(recoverer,backoff);
+                
+        }
+        
+        @Bean
+        public ConcurrentKafkaListenerContainerFactory<String, String> 
+                        kafkaListenerContainerFactory(ConsumerFactory<String, String> consumerFactory,
+                                        DefaultErrorHandler errorHandler){
+                ConcurrentKafkaListenerContainerFactory<String, String> 
+                        listenerFactory=new ConcurrentKafkaListenerContainerFactory<>();
+                listenerFactory.setConsumerFactory(consumerFactory);
+                listenerFactory.setCommonErrorHandler(errorHandler);
+                return listenerFactory;
+        }
+        
+        @Bean
+        public ProducerFactory<Object, Object> producerFactory(){
+                Map<String,Object> props=new HashMap<>();
+                
+                props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092");
+                Map<Class<?>,Serializer<?>> delegates=new LinkedHashMap<>();
+                delegates.put(byte[].class, new ByteArraySerializer());
+                delegates.put(String.class, new StringSerializer());
+                delegates.put(Customer.class, new JsonSerializer<>());
+                DelegatingByTypeSerializer serializer=new DelegatingByTypeSerializer(delegates);
+                return new DefaultKafkaProducerFactory<>(props,serializer,serializer);
+                                
+        }
+        
+        
+
+}
+
+bin/kaftopics.sh --create --topic customer-data-topic --partitions 3 --bootstrap-server 
+ bin/kafka-topics.sh --create --topic customer-data-topic-DLT --partitions 3 --bootstrap-server localhost:9092
+
+
+ bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic customer-data-topic
+{"id":2222,"name":"Arvind"}
+{"id":53333,"name":"Deepak"
+{"id":53333,"name":"Deepak"
+{"id":5555,"name":"Akash"}
+{"id":8999,"name":"Surya"}
+{"id":8887,ddddd
+
+bin/kafka-console-consumer.sh --topic customer-data-topic-DLT --bootstrap-server localhost:9092 --from-beginning
+
+
+bin/kafka-console-consumer.sh --topic customer-data-topic --bootstrap-server localhost:9092 --from-beginning
+
+bin/zookeeper-server-start.sh config/zookeeper.properties 
+
+bin/kafka-server-start.sh config/server-1.properties 
+
+bin/kafka-server-start.sh config/server-2.properties 
+
+bin/kafka-server-start.sh config/server-3.properties 
+
+bin/kafka-topics.sh --create --topic test-topic --partitions 4 --replication-factor 2 --bootstrap-server localhost:9091,localhost:9092,localhost:9093
+
+ bin/kafka-topics.sh --describe --topic test-topic  --bootstrap-server localhost:9091,localhost:9092,localhost:9093
+ 
+ 
+ Exercise:
+     
+ Add a new broker with broker id 4 which runs at port 9094  and stores its messages at /home/student/kafka-logs-4.
+ 
+ Create a new topic called next-topic in the cluster with 5 partitions and replication factor of 3.
+ 
+ Describe the topic.
+ 
+ Verify wheter the respective partition directories are created in each broker's log dir.
+ 
+ Commands used:
+     
+     bin/kafka-server-start.sh config/server-4.properties
+
+ bin/kafka-topics.sh --create --topic next-topic-1 --partitions 5 --replication-factor 3 --bootstrap-server localhost:9091,localhost:9092,localhost:9093,localhost:9094
+     
+     bin/kafka-topics.sh --describe --topic next-topic-1  --bootstrap-server localhost:9091,localhost:9092,localhost:9093,localhost:9094
+     
+ls /home/student/kafka-logs-1
+
+bin/kafka-storage.sh random-uuid
+
+ bin/kafka-storage.sh format -t uuid -c config/kraft/server.properties
+ 
+ bin/kafka-server-start.sh config/kraft/server.properties
+ 
+ 
+  bin/kafka-topics.sh --create --topic sample-topic --partitions 3 --bootstrap-server localhost:9092
+
+ bin/kafka-topics.sh --describe --topic sample-topic  --bootstrap-server localhost:9092
+
+properties of node1 (config/kraft/server-1.properties)
+
+process.roles=broker,controller
+
+# The node id associated with this instance's roles
+node.id=1
+
+# The connect string for the controller quorum
+controller.quorum.voters=1@localhost:19091,2@localhost:19092
+
+listeners=PLAINTEXT://:9091,CONTROLLER://:19091
+
+advertised.listeners=PLAINTEXT://localhost:9091
+
+log.dirs=/home/studbin/kafka-topics.sh --create --topic sample-topic --partitions 3 --bootstrap-server localhost:9092ent/kraft-combined-logs-1
+
+
+properties of node2 (config/kraft/server-2.properties)
+
+process.roles=broker,controller
+
+# The node id associated with this instance's roles
+node.id=2
+
+# The connect string for the controller quorum
+controller.quorum.voters=1@localhost:19091,2@localhost:19092
+
+listeners=PLAINTEXT://:9092,CONTROLLER://:19092
+
+advertised.listeners=PLAINTEXT://localhost:9092
+
+log.dirs=/home/student/kraft-combined-logs-2
+
+ CLUSTER_ID=$(bin/kafka-storage.sh random-uuid)
+ echo $CLUSTER_ID
+
+bin/kafka-storage.sh format -t  $CLUSTER_ID -c config/kraft/server-1.properties 
+
+bin/kafka-storage.sh format -t  $CLUSTER_ID -c config/kraft/server-2.properties 
+
+cat /home/student/kraft-combined-logs-1/meta.properties 
+
+cat /home/student/kraft-combined-logs-2/meta.properties
+
+ bin/kafka-server-start.sh config/kraft/server-1.properties
+ 
+  bin/kafka-server-start.sh config/kraft/server-2.properties
+  
+bin/kafka-topics.sh --create --topic sample-topic --partitions 3 --replication-factor 2 --bootstrap-server localhost:9091
+
+bin/kafka-topics.sh --describe  --topic sample-topic  --bootstrap-server localhost:9091
+
+ss -tnlp |grep :9091
+kill -9 pid
+
+properties modified in node-controller-1.properties
+
+controller.quorum.voters=1@localhost:19091,2@localhost:19092
+listeners=CONTROLLER://:19091
+log.dirs=/home/student/node-logs-1
+
+properties modified in node-controller-2.properties
+
+node.id=2
+
+controller.quorum.voters=1@localhost:19091,2@localhost:19092
+listeners=CONTROLLER://:19092
+log.dirs=/home/student/node-logs-2
+
+
+properties modified in node-broker-3.properties
+
+node.id=3
+
+# The connect string for the controller quorum
+controller.quorum.voters=1@localhost:19091,2@localhost:19092
+
+listeners=PLAINTEXT://localhost:9093
+
+advertised.listeners=PLAINTEXT://localhost:9093
+
+log.dirs=/home/student/node-logs-3
+
+
+
+properties modified in node-broker-4.properties
+
+node.id=4
+
+# The connect string for the controller quorum
+controller.quorum.voters=1@localhost:19091,2@localhost:19092
+
+listeners=PLAINTEXT://localhost:9094
+
+advertised.listeners=PLAINTEXT://localhost:9094
+
+log.dirs=/home/student/node-logs-4
+
+properties modified in node-broker-5.properties
+
+node.id=5
+
+# The connect string for the controller quorum
+controller.quorum.voters=1@localhost:19091,2@localhost:19092
+
+listeners=PLAINTEXT://localhost:9095
+
+advertised.listeners=PLAINTEXT://localhost:9095
+
+log.dirs=/home/student/node-logs-5
+CLUSTER_ID=$(bin/kafka-storage.sh random-uuid)
+echo $CLUSTER_ID
+
+bin/kafka-storage.sh format -t $CLUSTER_ID -c config/kraft/node-controller-1.properties 
+ bin/kafka-storage.sh format -t $CLUSTER_ID -c config/kraft/node-controller-2.properties 
+bin/kafka-storage.sh format -t $CLUSTER_ID -c config/kraft/node-broker-3.properties
+bin/kafka-storage.sh format -t $CLUSTER_ID -c config/kraft/node-broker-4.properties
+bin/kafka-storage.sh format -t $CLUSTER_ID -c config/kraft/node-broker-5.properties
+
+cat /home/student/node-logs-1/meta.properties 
+cat /home/student/node-logs-2/meta.properties 
+cat /home/student/node-logs-3/meta.properties 
+cat /home/student/node-logs-4/meta.properties 
+cat /home/student/node-logs-5/meta.properties 
+
+bin/kafka-server-start.sh config/kraft/node-controller-1.properties
+bin/kafka-server-start.sh config/kraft/node-controller-2.properties
+
+bin/kafka-server-start.sh config/kraft/node-broker-3.properties
+bin/kafka-server-start.sh config/kraft/node-broker-4.properties
+bin/kafka-server-start.sh config/kraft/node-broker-5.properties
+
+
+bin/kafka-topics.sh --create --topic test-topic --bootstrap-server localhost:9093 --partitions 4
+
+bin/kafka-topics.sh --create --topic test-topic-1 --bootstrap-server localhost:9093 --partitions 4 --replication-factor 4
+
+This will fail because there are only 3 brokers
+
+
+bin/kafka-topics.sh --create --topic test-topic-1 --bootstrap-server localhost:9093 --partitions 4 --replication-factor 3
+
+This will succeed.
+
+
+
+
+
+
+
+
+

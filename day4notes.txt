@@ -1,0 +1,184 @@
+Spring Boot provides built-in exception handling mechanisms for kafka.
+The most commonly used handler is DefaultErrorHandler.
+
+Scenario: An order consumer reads messages. If processing fails
+
+1. Retry the message 2 times
+2. Wait 2 seconds between retries
+3. If all attempts fail, publish the message to a Dead Letter Topic (DLT)
+4. continue processing the next message 
+
+
+
+Handling Deserialization Exception:
+
+Example Scenario:
+
+1. Producer sends invalid JSON
+2. Consumer expects Customer data but receives incompatible JSON
+3. JSON contains invalid data /corrupted data
+4. Spring Boot provides ErrorHandlingDeserializer which uses DefaultErrorHandler to handle this failure
+
+
+	customer-data-topic
+	     |
+	ErrorHandlingDeserializer
+	     |
+	-----------------------
+valid	|	      		|Invalid
+    KafkaListener	 DefaultErrorHandler
+				|
+			    customer-data-topic-DLT
+
+
+
+
+
+
+
+Kafka Cluster (with zookeeper):
+
+Kafka cluster is a collection of kafka servers connected to the same zookeeper url.
+Each kafka server is called a broker.
+Each broker is identified by an unique broker-id.
+
+
+		broker.id	port	log-dir
+broker-1	   1		9091	/home/student/kafka-logs-1
+broker-2	   2		9092	/home/student/kafka-logs-2
+broker-3	   3		9093	/home/student/kafka-logs-3
+
+
+
+1. Terminate any kafka server or zookeeper instances running and clear /tmp/kafka-logs and /tmp/zookeeper directories.
+
+2. create 3 copies of /home/student/kafka_2.12-3.41/config/server.properties file and rename them as server-1.properties, server-2.properties and server-3.properties respectively.
+
+3. modify broker.id, listeners  and log-dirs properties of these config files as per the above table.
+
+4. start the zookeeper
+bin/zookeeper-server-start.sh config/zookeeper.properties 
+5. start each server in a different  terminal.
+bin/kafka-server-start.sh config/server-1.properties 
+
+bin/kafka-server-start.sh config/server-2.properties 
+
+bin/kafka-server-start.sh config/server-3.properties
+
+
+6. create a topic in the cluster.
+
+bin/kafka-topics.sh --create --topic test-topic --partitions 4 --replication-factor 2 --bootstrap-server localhost:9091,localhost:9092,localhost:9093
+
+7. describe the topic
+
+ bin/kafka-topics.sh --describe --topic test-topic  --bootstrap-server localhost:9091,localhost:9092,localhost:9093
+
+We can see that each partition is replicated in 2 brokers.
+
+Leader:
+
+Each partition is associated with 1 leader broker(also called leader) and 0 or more follower brokers(also called followers).
+
+The leader receives all the read and write requests for that partition.
+
+The followers passively replicate from  the leader.
+
+When the leader broker crashes, one of the followers will be elected as the leader.
+
+Isr----In Sync Replicas----Among the replicas which are in sync with the leader.
+
+
+When there is a cluster which runs at url localhost:9091,localhost:9092,localhost:9093 , specifying the url of one of the servers in the cluster is equivalent to specifying the entire url.
+
+It is often advisible that two broker urls can be specified with any command so that if one broker is down, we can get the data from another  broker.
+
+KRaft mode:
+
+KRaft----Kafka Raft meta data------used to manage cluster meta data with relying external zookeeper.
+
+In Kraft mode, a kafka server is called a node.
+
+A node can run in 3 modes.
+
+1. controller-------contains only the meta data
+2. broker-----------contains only the data(messages)
+3. both controller and broker-----can contain both data and meta data---used only for development.
+
+
+
+2 node cluster where each node is both controller and broker.
+
+		controller-port		broker-port 	log-dir				node.id
+node-1			19091		9091		/home/student/node-logs-1	  1
+node-2			19092		9092		/home/student/node-logs-2	  2
+
+steps:
+
+1.create 2 copies of config/kraft/server.properties and rename them as server-1.properties and server-2.properties respectively.
+
+2. modify the controller-port, broker-port, log-dir, node-id and controller-quorum-voters in these files as per the above table.
+
+3. generate random uuid
+
+CLUSTER_ID=$(bin/kafka-storage.sh random-uuid)
+ echo $CLUSTER_ID
+
+4. format the log directories of the nodes using the following command.
+
+bin/kafka-storage.sh format -t  $CLUSTER_ID -c config/kraft/server-1.properties 
+
+bin/kafka-storage.sh format -t  $CLUSTER_ID -c config/kraft/server-2.properties 
+5. start the nodes in different terminals using the following command.
+
+bin/kafka-server-start.sh config/kraft/server-1.properties
+ 
+bin/kafka-server-start.sh config/kraft/server-2.properties
+
+6. create a topic in the cluster using the following command.
+
+
+bin/kafka-topics.sh --create --topic sample-topic --partitions 3 --replication-factor 2 --bootstrap-server localhost:9091  
+
+
+5 node cluster with 2 controllers and 3 brokers
+
+	role 		controller-port	broker-port 	log-dir				node.id
+node-1	controller	19091				/home/student/node-logs-1	  1
+node-2	controller	19092				/home/student/node-logs-2	  2
+node-3	broker				 9093		/home/student/node-logs-3	  3
+node-4	broker				 9094		/home/student/node-logs-4	  4
+node-5	broker				 9095		/home/student/node-logs-5	  5
+
+
+steps:
+1. Stop all the running nodes and clear /home/student/node-logs-1 and /home/student/node-logs-2  directories.
+
+2. create 2 copies of config/kraft/controller.properties and rename them as node-controller-1.properties and node-controller-2.properties respectively.
+
+3. modify the controller-port, log-dir, node-id and controller-quorum-voters in these files as per the above table
+
+4. create 3 copies of config/kraft/broker.properties and rename them as node-broker-3.properties , node-broker-4.properties and node-broker-5.properties respectively.
+
+5. generate a random uuid
+
+CLUSTER_ID=$(bin/kafka-storage.sh random-uuid)
+echo $CLUSTER_ID
+
+6. format all the nodes using this cluster id.
+
+
+bin/kafka-storage.sh format -t $CLUSTER_ID -c config/kraft/node-controller-1.properties 
+ bin/kafka-storage.sh format -t $CLUSTER_ID -c config/kraft/node-controller-2.properties 
+bin/kafka-storage.sh format -t $CLUSTER_ID -c config/kraft/node-broker-3.properties
+bin/kafka-storage.sh format -t $CLUSTER_ID -c config/kraft/node-broker-4.properties
+bin/kafka-storage.sh format -t $CLUSTER_ID -c config/kraft/node-broker-5.properties
+
+7. start the nodes
+
+bin/kafka-server-start.sh config/kraft/node-controller-1.properties
+bin/kafka-server-start.sh config/kraft/node-controller-2.properties
+
+bin/kafka-server-start.sh config/kraft/node-broker-3.properties
+bin/kafka-server-start.sh config/kraft/node-broker-4.properties
+bin/kafka-server-start.sh config/kraft/node-broker-5.properties

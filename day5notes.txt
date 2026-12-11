@@ -1,0 +1,217 @@
+Confluent Platform:
+
+It is a collection of Apache Kafka and additional eco system components.
+
+It additionally provides,
+
+Schema Registry
+Rest Proxy
+Ksql Server
+
+apache kafka---------confluent
+
+/bin			/bin
+/config			/etc
+/libs			/share
+
+
+
+Avro format: 
+
+Avro data exchange and serialization format which stores data in binary format and schema  in json format.
+It stores both data and schema  together.
+It is very efficient compared to other formats like csv, json and etc.
+
+sample avro schema:
+
+{
+"type":"record",
+"name":"customer",
+"namespace":"com.boa.training",
+"fields":[
+
+	{"name":"id","type":"int"},
+	{"name":"name","type":"string"},
+	{"name":"email","type":"string"}
+]
+}
+]
+}
+	    
+kafka sender----------->Topic-------->consumer
+
+If the schema and the data are sent  together , the message will be fatty. To address this problem, schema registry is used.
+
+Schema Registry:
+
+	Schema Registry is  a centralized services that stores, versions and validates avro schemas.
+First time, when the message is sent,  the schema is registered the schema registry and assigned an id.
+So the producer can send the message along with the schema id.
+When the consumer consumes this message it can read the schema id . From the schema id, the consumer finds the schema definition from schema registry and validates the data.
+
+By default, schema registry runs at port 8081.
+
+Avro Data is sent in the format of Generic Record in kafka api.
+
+rest proxy:
+
+Rest proxy exposes restful apis to interact with kafka.
+Through the rest apis, clients can get the meta data, publish and consume messages.
+This gives relative freedom for api clients from other languages like python , js, C# and etc to interact with kafka.
+
+rest proxy is also called rest server.
+It runs at port 8082.
+
+Ksql Server:
+
+Provides a sql based interface to interact with kafka.
+
+emit changes turns a sql statement into a continuous push query that streams real time updates .
+
+
+Kafka Security:
+
+Authentication--------who you are?
+Authorization---------what rights you have?
+Data Confidentiality----ensures that the data is not visible to any one other than the sender and receiver.
+Data  Integrity---------ensures that the data sent by the sender is the data received by the receiver.
+
+
+Kafka provides Authentication through SASL protocol.
+
+SASL------Simple Authentication Security Layer
+
+It is based on JAAS api.
+
+JAAS------Java Authentication and Authorization Service
+
+steps:
+
+1. create a copy of config/kraft/server.properties and rename it as config/kraft/server-secure.properties.
+
+modify/add the following properties to server-secure.properties
+
+listeners=SASL_PLAINTEXT://:9092,CONTROLLER://:9093
+security.inter.broker.protocol=SASL_PLAINTEXT
+sasl.mechanism.inter.broker.protocol=PLAIN
+sasl.enabled.mechanisms=PLAIN
+advertised.listeners=SASL_PLAINTEXT://localhost:9092
+
+2.  create the config/server-jaas.config with the following content.
+
+/home/student/kafka_2.12-3.4.1/config/server-jaas.config
+
+KafkaServer {
+   org.apache.kafka.common.security.plain.PlainLoginModule required
+   username="admin"
+   password="admin-secret"
+   user_admin="admin-secret"
+   user_alice="alice-secret"
+   user_user1="pass1"
+   user_user2="pass2";
+};
+
+
+3. start the kafka server in secure mode with the following commands.
+
+export KAFKA_OPTS=-Djava.security.auth.login.config=config/server-jaas.config
+bin/kafka-server-start.sh config/kraft/server-secure.properties 
+
+KAFKA_OPTS environment is used to specify additional jvm arguments when kafka server is started.
+
+The command
+export KAFKA_OPTS=-Djava.security.auth.login.config=config/server-jaas.config 
+
+adds the new system property where the property name is java.security.auth.login.config and value is config/server-jaas.config . This property configures the location of jaas config file where users are available.
+
+
+4. create a topic
+bin/kafka-topics.sh --create --topic test-topic --partitions 2 --bootstrap-server localhost:9092
+this will fail because no authentication enabled.
+
+5. configure client authentication with the following files.
+
+/home/student/secure-client/client.properties
+
+security.protocol=SASL_PLAINTEXT
+sasl.mechanism=PLAIN
+                
+/home/student/secure-client/client-jaas.config
+
+KafkaClient {
+  org.apache.kafka.common.security.plain.PlainLoginModule required
+  username="alice"
+  password="alice-secret";
+};
+
+
+
+6. Now create the topic with the following commands.
+
+export KAFKA_OPTS=-Djava.security.auth.login.config=/home/student/secure-client/client-jaas.config
+
+bin/kafka-topics.sh --create --topic test-topic --partitions 2 --bootstrap-server localhost:9092 --command-config /home/student/secure-client/client.properties 
+
+This will succeed.
+
+7. start publishing messages using the following command.
+bin/kafka-console-producer.sh --topic test-topic --bootstrap-server localhost:9092 --producer.config /home/student/secure-client/client.properties 
+
+8. configure a secure consumer with the following files.
+
+/home/student/secure-consumer/client-jaas.config
+
+KafkaClient {
+  org.apache.kafka.common.security.plain.PlainLoginModule required
+  username="user1"
+  password="pass1";
+};
+
+
+
+/home/student/secure-consumer/client.properties
+
+security.protocol=SASL_PLAINTEXT
+sasl.mechanism=PLAIN
+                
+9. start the consumer using the following commands.
+
+ export KAFKA_OPTS=-Djava.security.auth.login.config=/home/student/secure-consumer/client-jaas.config
+bin/kafka-console-consumer.sh --topic test-topic --bootstrap-server localhost:9092 --from-beginning --consumer.config /home/student/secure-consumer/client.properties 
+
+
+
+
+
+
+
+
+
+
+
+Authorization Configuration:
+
+1. create a copy of config/server-secure.properties and rename it as config/server-secure-acl.properties
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
